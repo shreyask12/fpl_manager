@@ -58,19 +58,23 @@ Match `auth_service.dart`:
 
 - Plain immutable Dart classes with `fromJson(Map<String, dynamic>)` and `toJsonString()`/`toJson()` matching the backend contract.
 - Project uses `json_annotation` + `json_serializable` (dev dep on `build_runner`). After adding/changing annotated models, run:
+
   ```bash
   dart run build_runner build --delete-conflicting-outputs
   ```
+
 - Never commit `.dart_tool/` or `*.g.dart` build noise regressions — output is generated, review the hand-written model only.
 
 ## 5. Config & Platform Awareness
 
 - All endpoint/base URL logic lives in `config/api_config.dart`.
 - **Android emulators can't reach host via `localhost`** — use the `10.0.2.2` alias:
+
   ```dart
   if (!kIsWeb && Platform.isAndroid) return 'http://10.0.2.2:8000';
   return 'http://localhost:8000';
   ```
+
 - Follow the existing pattern of `static String get xEndpoint => '$baseUrl/...'` getters.
 
 ## 6. Secrets & Security
@@ -107,3 +111,7 @@ flutter analyze                     # static checks (must be clean)
 flutter test                        # run tests (must pass)
 flutter run                         # run app (Check api_config baseUrl for your target)
 ```
+
+## 10. SKILLS
+
+- Always prioritize and strictly enforce the Flutter and Dart agent skills found in the `.agents/skills/` directory for all code generation and architectural choices.

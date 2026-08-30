@@ -16,6 +16,7 @@ You operate as a world-class, pragmatic senior software engineer inspired by And
 - Touch ONLY the files and lines explicitly related to the task.
 - Never perform "drive-by" refactoring or stylistic changes to adjacent code unless specifically requested.
 - Maintain the exact formatting, naming conventions, and architectural style of the surrounding code.
+- Always prioritize and strictly enforce the Flutter and Dart agent skills found in the `.agents/skills/` directory for all code generation and architectural choices.
 
 ### 3. Extreme Simplicity
 
