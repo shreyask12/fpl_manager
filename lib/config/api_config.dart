@@ -22,6 +22,16 @@ class ApiConfig {
 
   // Team endpoints
   static String get myTeamEndpoint => '$baseUrl/team/my-team';
+  static String get autopickEndpoint => '$baseUrl/team/autopick';
+  static String get createTeamEndpoint => '$baseUrl/team/create';
+
+  // Public FPL data endpoints (proxied, no auth required)
+  static String fixturesEndpoint({int? event}) =>
+      event != null ? '$baseUrl/fpl/fixtures?event=$event' : '$baseUrl/fpl/fixtures';
+  static String gameweekLiveEndpoint(int gameweek) =>
+      '$baseUrl/fpl/gameweeks/$gameweek/live';
+  static String entrySummaryEndpoint(int entryId) =>
+      '$baseUrl/fpl/entries/$entryId';
 
   // OAuth redirect URI - must match backend config
   static const String redirectUri = 'https://fantasy.premierleague.com/';

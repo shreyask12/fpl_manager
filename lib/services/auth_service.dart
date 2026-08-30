@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'package:http/http.dart' as http;
 import '../config/api_config.dart';
 import '../models/auth_models.dart';
+import 'network_client.dart';
 
 const _requestTimeout = Duration(seconds: 10);
 
@@ -27,7 +27,7 @@ class AuthService {
         refreshToken: refreshToken,
       );
 
-      final response = await http.post(
+      final response = await apiClient.post(
         Uri.parse(ApiConfig.loginEndpoint),
         headers: {
           'Content-Type': 'application/json',
@@ -54,7 +54,7 @@ class AuthService {
   /// Start WebView OIDC flow - returns authorize URL and state
   Future<LoginStartResponse> loginStart() async {
     try {
-      final response = await http.post(
+      final response = await apiClient.post(
         Uri.parse(ApiConfig.loginStartEndpoint),
         headers: {
           'Content-Type': 'application/json',
@@ -88,7 +88,7 @@ class AuthService {
         state: state,
       );
 
-      final response = await http.post(
+      final response = await apiClient.post(
         Uri.parse(ApiConfig.loginCompleteEndpoint),
         headers: {
           'Content-Type': 'application/json',
@@ -115,7 +115,7 @@ class AuthService {
   /// Logout - requires session ID
   Future<void> logout(String sessionId) async {
     try {
-      final response = await http.post(
+      final response = await apiClient.post(
         Uri.parse(ApiConfig.logoutEndpoint),
         headers: {
           'X-Session-Id': sessionId,
@@ -139,7 +139,7 @@ class AuthService {
   /// Get current user info - requires session ID
   Future<MeResponse> getMe(String sessionId) async {
     try {
-      final response = await http.get(
+      final response = await apiClient.get(
         Uri.parse(ApiConfig.meEndpoint),
         headers: {
           'X-Session-Id': sessionId,

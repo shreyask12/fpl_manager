@@ -203,6 +203,12 @@ class AuthNotifier extends Notifier<AuthState> {
     state = state.clearSession();
   }
 
+  /// Persist and apply a newly created entry ID (e.g. after team creation).
+  Future<void> setEntryId(int entryId) async {
+    await _storage.write(key: _entryIdKey, value: entryId.toString());
+    state = state.copyWith(entryId: entryId);
+  }
+
   /// Clear error message
   void clearError() {
     state = state.copyWith(error: null);

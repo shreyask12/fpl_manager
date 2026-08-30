@@ -49,6 +49,9 @@ dependencies:
 
   # JSON serialization
   json_annotation: ^4.9.0
+  go_router: ^17.5.0
+  alice: ^1.0.0
+  alice_http: ^1.0.7
 
 dev_dependencies:
   flutter_test:

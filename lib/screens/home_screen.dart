@@ -1,139 +1,79 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import '../providers/auth_provider.dart';
+import '../providers/bootstrap_provider.dart';
+import '../providers/my_team_provider.dart';
+import '../widgets/squad_pitch_view.dart';
 
+/// Home screen: "My Team" and "Points" tabs, both rendering the same
+/// starting-XI/bench pitch from the backend's `/team/my-team` payload.
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final authState = ref.watch(authNotifierProvider);
+    final bootstrap = ref.watch(bootstrapNotifierProvider);
+    final myTeam = ref.watch(myTeamNotifierProvider);
+    final sessionId = ref.watch(authNotifierProvider).sessionId;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('FPL Manager'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.logout),
-            onPressed: () => _handleLogout(context, ref),
-            tooltip: 'Logout',
-          ),
-        ],
-      ),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(
-                Icons.check_circle_outline,
-                size: 80,
-                color: Colors.green,
-              ),
-              const SizedBox(height: 24),
-              const Text(
-                'Successfully Logged In!',
-                style: TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 16),
-              if (authState.playerFullName != null)
-                Text(
-                  'Welcome, ${authState.playerFullName}!',
-                  style: const TextStyle(
-                    fontSize: 18,
-                    color: Colors.grey,
-                  ),
-                ),
-              const SizedBox(height: 24),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Session Info',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildInfoRow(
-                        'Session ID',
-                        authState.sessionId ?? 'N/A',
-                      ),
-                      const SizedBox(height: 8),
-                      _buildInfoRow(
-                        'Entry ID',
-                        authState.entryId?.toString() ??
-                            'No team yet (onboarding needed)',
-                      ),
-                      const SizedBox(height: 8),
-                      _buildInfoRow(
-                        'First Name',
-                        authState.playerFirstName ?? 'N/A',
-                      ),
-                      const SizedBox(height: 8),
-                      _buildInfoRow(
-                        'Last Name',
-                        authState.playerLastName ?? 'N/A',
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 32),
-              const Text(
-                'Token extraction from WebView: SUCCESS ✓',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: Colors.green,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'The app successfully intercepted the OAuth callback and obtained session tokens.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Colors.grey,
-                ),
-              ),
+    if (sessionId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        ref.read(myTeamNotifierProvider.notifier).load(sessionId);
+      });
+    }
+
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('FPL Manager'),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.sports_soccer),
+              tooltip: 'Edit Squad',
+              onPressed: () => context.push('/squad-selection'),
+            ),
+            IconButton(
+              icon: const Icon(Icons.logout),
+              onPressed: () => _handleLogout(context, ref),
+              tooltip: 'Logout',
+            ),
+          ],
+          bottom: const TabBar(
+            tabs: [
+              Tab(text: 'My Team'),
+              Tab(text: 'Points'),
             ],
           ),
         ),
+        body: myTeam.isLoading
+            ? const Center(child: CircularProgressIndicator())
+            : myTeam.error != null
+                ? Center(
+                    child: Text(
+                      'Failed to load team: ${myTeam.error}',
+                      textAlign: TextAlign.center,
+                    ),
+                  )
+                : TabBarView(
+                    children: [
+                      SquadPitchView(
+                        picks: myTeam.picks,
+                        allPlayers: bootstrap.players,
+                        mode: PitchDisplayMode.squad,
+                      ),
+                      SquadPitchView(
+                        picks: myTeam.picks,
+                        allPlayers: bootstrap.players,
+                        mode: PitchDisplayMode.points,
+                        livePointsByElement: myTeam.livePointsByElement,
+                        totalPoints: myTeam.totalPoints,
+                        hasPlayedCurrentGameweek: myTeam.hasPlayedCurrentGameweek,
+                      ),
+                    ],
+                  ),
       ),
-    );
-  }
-
-  Widget _buildInfoRow(String label, String value) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 100,
-          child: Text(
-            '$label:',
-            style: const TextStyle(
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ),
-        Expanded(
-          child: Text(
-            value,
-            style: TextStyle(
-              color: Colors.grey[700],
-            ),
-          ),
-        ),
-      ],
     );
   }
 
@@ -157,6 +97,9 @@ class HomeScreen extends ConsumerWidget {
     );
 
     if (confirmed == true && context.mounted) {
+      // No explicit navigation here: the router's redirect logic (see
+      // app_router.dart) reacts to authNotifierProvider becoming
+      // unauthenticated and sends the user to LoginScreen on its own.
       await ref.read(authNotifierProvider.notifier).logout();
     }
   }

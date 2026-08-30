@@ -3,13 +3,15 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../config/api_config.dart';
 import '../providers/auth_provider.dart';
+import '../services/log_service.dart';
 import '../services/team_service.dart';
 
-void _log(String message) => debugPrint('[HeadlessLogin] $message');
+void _log(String message) => Log.debug('[HeadlessLogin] $message');
 
 // A generic mobile Chrome UA (no "; wv" WebView marker). Some SPAs — PingOne's
 // login page included — serve a different bundle to embedded WebViews that
@@ -45,6 +47,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _hasInjectedCredentials = false;
   bool _isProcessingAuth = false;
   String? _errorText;
+  bool _showPassword = false;
 
   @override
   void dispose() {
@@ -452,6 +455,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _webViewController = null;
     });
 
+    // Explicit navigation (rather than the router's auto-redirect) so
+    // squad-selection lands on top of a real back stack entry when the
+    // user hasn't created a team yet.
+    if (mounted) {
+      final entryId = ref.read(authNotifierProvider).entryId;
+      if (entryId == null) {
+        context.push('/squad-selection');
+      } else {
+        context.go('/home');
+      }
+    }
+
     // TEMP: sanity-check that the extracted token actually works against
     // authenticated APIs, not just that our own session lookup does.
     // /auth/me only reads back locally-stored session fields; /team/my-team
@@ -553,10 +568,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       const SizedBox(height: 16),
                       TextFormField(
                         controller: _passwordController,
-                        obscureText: true,
-                        decoration: const InputDecoration(
+                        obscureText: _showPassword,
+                        decoration: InputDecoration(
                           labelText: 'Password',
-                          border: OutlineInputBorder(),
+                          border: const OutlineInputBorder(),
+                          suffixIcon: IconButton(
+                            icon: Icon(
+                              _showPassword
+                                  ? Icons.visibility_off
+                                  : Icons.visibility,
+                            ),
+                            onPressed: () {
+                              setState(() {
+                                _showPassword = !_showPassword;
+                              });
+                            },
+                          ),
                         ),
                         validator: (value) {
                           if (value == null || value.isEmpty) {
@@ -600,14 +627,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   child: WebViewWidget(controller: _webViewController!),
                 )
               else
-                Positioned(
-                  left: 0,
-                  top: 0,
-                  width: 1,
-                  height: 1,
-                  child: Opacity(
-                    opacity: 0,
-                    child: WebViewWidget(controller: _webViewController!),
+                // Collapsing the WebView into a near-zero-size surface (as a
+                // 1x1 Positioned previously did) shrinks Chromium's
+                // compositor surface to a degenerate size while it renders a
+                // full SPA, which is a known trigger for Android WebView
+                // renderer-process crashes. Keep it full-sized but visually
+                // and interactively hidden instead.
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: Opacity(
+                      opacity: 0,
+                      child: WebViewWidget(controller: _webViewController!),
+                    ),
                   ),
                 ),
 
