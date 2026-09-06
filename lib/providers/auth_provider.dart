@@ -1,5 +1,4 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../models/auth_models.dart';
 import '../services/auth_service.dart';
 
@@ -58,38 +57,16 @@ final authNotifierProvider = NotifierProvider<AuthNotifier, AuthState>(AuthNotif
 
 class AuthNotifier extends Notifier<AuthState> {
   final AuthService _authService = AuthService();
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
-
-  static const String _sessionIdKey = 'session_id';
-  static const String _entryIdKey = 'entry_id';
-  static const String _firstNameKey = 'player_first_name';
-  static const String _lastNameKey = 'player_last_name';
 
   @override
   AuthState build() {
-    _initialize();
-    return const AuthState(isInitializing: true);
-  }
-
-  /// Initialize auth state from secure storage
-  Future<void> _initialize() async {
-    try {
-      final sessionId = await _storage.read(key: _sessionIdKey);
-      final entryIdStr = await _storage.read(key: _entryIdKey);
-      final entryId = entryIdStr != null ? int.tryParse(entryIdStr) : null;
-      final firstName = await _storage.read(key: _firstNameKey);
-      final lastName = await _storage.read(key: _lastNameKey);
-
-      state = state.copyWith(
-        sessionId: sessionId,
-        entryId: entryId,
-        playerFirstName: firstName,
-        playerLastName: lastName,
-        isInitializing: false,
-      );
-    } catch (e) {
-      state = state.copyWith(isInitializing: false, error: 'Failed to load session: $e');
-    }
+    // The session ID is deliberately NOT persisted to the device. The
+    // backend keeps sessions in memory only, so a stored session ID can go
+    // stale the moment the backend restarts and would then be rejected as
+    // unauthorized. By starting unauthenticated on every launch we always
+    // force a fresh login, guaranteeing the session ID we hold in memory is
+    // still valid for the server we talk to.
+    return const AuthState(isInitializing: false);
   }
 
   /// Token-paste login
@@ -105,7 +82,7 @@ class AuthNotifier extends Notifier<AuthState> {
         refreshToken: refreshToken,
       );
 
-      await _saveSession(response);
+      _applySession(response);
       return true;
     } catch (e) {
       state = state.copyWith(isLoading: false, error: e.toString());
@@ -140,7 +117,7 @@ class AuthNotifier extends Notifier<AuthState> {
         state: oauthState,
       );
 
-      await _saveSession(response);
+      _applySession(response);
       return true;
     } catch (e) {
       state = state.copyWith(isLoading: false, error: e.toString());
@@ -160,7 +137,7 @@ class AuthNotifier extends Notifier<AuthState> {
     } catch (e) {
       state = state.copyWith(error: e.toString());
     } finally {
-      await _clearSession();
+      _clearSession();
     }
   }
 
@@ -176,36 +153,27 @@ class AuthNotifier extends Notifier<AuthState> {
     }
   }
 
-  /// Save session to secure storage
-  Future<void> _saveSession(LoginResponse response) async {
-    await _storage.write(key: _sessionIdKey, value: response.sessionId);
-    await _storage.write(
-        key: _entryIdKey, value: response.entryId?.toString() ?? '');
-    await _storage.write(key: _firstNameKey, value: response.playerFirstName);
-    await _storage.write(key: _lastNameKey, value: response.playerLastName);
-
-    state = state.copyWith(
+  /// Apply a freshly-issued session to in-memory state only. Nothing is
+  /// written to disk, so a backend restart can never leave us holding a
+  /// stale, unauthorized session across app launches.
+  void _applySession(LoginResponse response) {
+    state = AuthState(
       sessionId: response.sessionId,
       entryId: response.entryId,
       playerFirstName: response.playerFirstName,
       playerLastName: response.playerLastName,
+      isInitializing: false,
       isLoading: false,
     );
   }
 
-  /// Clear session from memory and storage
-  Future<void> _clearSession() async {
-    await _storage.delete(key: _sessionIdKey);
-    await _storage.delete(key: _entryIdKey);
-    await _storage.delete(key: _firstNameKey);
-    await _storage.delete(key: _lastNameKey);
-
+  /// Clear session from memory only.
+  void _clearSession() {
     state = state.clearSession();
   }
 
   /// Persist and apply a newly created entry ID (e.g. after team creation).
-  Future<void> setEntryId(int entryId) async {
-    await _storage.write(key: _entryIdKey, value: entryId.toString());
+  void setEntryId(int entryId) {
     state = state.copyWith(entryId: entryId);
   }
 

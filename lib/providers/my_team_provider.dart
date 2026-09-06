@@ -14,6 +14,16 @@ class MyTeamState {
   /// current gameweek), meaning it hasn't earned any points yet.
   final bool hasPlayedCurrentGameweek;
 
+  /// Number of free transfers available this gameweek, from the
+  /// `/team/my-team` payload's `transfers.limit`.
+  final int freeTransfers;
+
+  /// Squad total value in £m (sum of all picked players' current price).
+  final double squadValue;
+
+  /// Money in the bank in £m = 100 - squad total value (FPL rule).
+  final double bank;
+
   final bool isLoading;
   final String? error;
 
@@ -21,6 +31,9 @@ class MyTeamState {
     this.picks = const [],
     this.livePointsByElement = const {},
     this.hasPlayedCurrentGameweek = true,
+    this.freeTransfers = 0,
+    this.squadValue = 0,
+    this.bank = 0,
     this.isLoading = false,
     this.error,
   });
@@ -31,6 +44,9 @@ class MyTeamState {
     List<SquadPick>? picks,
     Map<int, int>? livePointsByElement,
     bool? hasPlayedCurrentGameweek,
+    int? freeTransfers,
+    double? squadValue,
+    double? bank,
     bool? isLoading,
     Object? error = _unset,
   }) {
@@ -39,6 +55,9 @@ class MyTeamState {
       livePointsByElement: livePointsByElement ?? this.livePointsByElement,
       hasPlayedCurrentGameweek:
           hasPlayedCurrentGameweek ?? this.hasPlayedCurrentGameweek,
+      freeTransfers: freeTransfers ?? this.freeTransfers,
+      squadValue: squadValue ?? this.squadValue,
+      bank: bank ?? this.bank,
       isLoading: isLoading ?? this.isLoading,
       error: error == _unset ? this.error : error as String?,
     );
@@ -79,8 +98,23 @@ class MyTeamNotifier extends Notifier<MyTeamState> {
           .map((p) => SquadPick.fromJson(p as Map<String, dynamic>))
           .toList();
 
-      final currentEvent = ref.read(bootstrapNotifierProvider).currentEvent;
+      // Free transfers available this gameweek come in the my-team payload's
+      // `transfers` object. Our backend relays FPL's raw response, so the
+      // `limit` key holds the number of free transfers remaining.
+      final transfers = myTeam['transfers'] as Map<String, dynamic>? ?? const {};
+      final freeTransfers = (transfers['limit'] as num?)?.toInt() ?? 0;
+
+      final bootstrap = ref.read(bootstrapNotifierProvider);
+      final currentEvent = bootstrap.currentEvent;
       final entryId = ref.read(authNotifierProvider).entryId;
+
+      // Squad value = sum of every picked player's current price; bank =
+      // £100m budget minus that squad value (FPL rule).
+      final byId = {for (final p in bootstrap.players) p.id: p};
+      final squadValue = picks.fold<double>(
+        0,
+        (sum, pick) => sum + (byId[pick.element]?.priceInPounds ?? 0),
+      );
 
       var hasPlayedCurrentGameweek = true;
       if (currentEvent != null && entryId != null) {
@@ -96,6 +130,9 @@ class MyTeamNotifier extends Notifier<MyTeamState> {
         picks: picks,
         livePointsByElement: livePoints,
         hasPlayedCurrentGameweek: hasPlayedCurrentGameweek,
+        freeTransfers: freeTransfers,
+        squadValue: squadValue,
+        bank: 100 - squadValue,
         isLoading: false,
       );
     } catch (e) {

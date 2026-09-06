@@ -40,12 +40,10 @@ dependencies:
 
   # WebView for OAuth flow
   webview_flutter: ^4.10.0
+  webview_flutter_android: ^4.0.0
 
   # State management
   flutter_riverpod: ^2.6.1
-
-  # Secure storage for tokens
-  flutter_secure_storage: ^9.2.2
 
   # JSON serialization
   json_annotation: ^4.9.0

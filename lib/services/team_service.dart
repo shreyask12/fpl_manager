@@ -111,6 +111,50 @@ class TeamService {
     }
   }
 
+  /// Submit pending transfers to FPL via the backend's `/team/transfers`.
+  /// Each [TransferItem] is one player-out/in swap. Returns the raw response
+  /// body (FPL confirms with a message/updated values).
+  Future<Map<String, dynamic>> makeTransfers({
+    required List<TransferItem> transfers,
+    required String sessionId,
+    int? event,
+  }) async {
+    try {
+      final response = await apiClient.post(
+        Uri.parse(ApiConfig.transfersEndpoint),
+        headers: {
+          'X-Session-Id': sessionId,
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'transfers': [
+            for (final t in transfers)
+              {
+                'element_in': t.elementIn,
+                'element_out': t.elementOut,
+                'purchase_price': t.purchasePrice,
+                'selling_price': t.sellingPrice,
+              },
+          ],
+          'chip': null,
+          'event': ?event,
+        }),
+      ).timeout(_requestTimeout);
+
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else {
+        throw AuthException(
+          _extractDetail(response.body) ?? 'Transfers failed',
+          response.statusCode,
+        );
+      }
+    } catch (e) {
+      if (e is AuthException) rethrow;
+      throw AuthException('Network error: $e');
+    }
+  }
+
   /// Best-effort extraction of a `{"detail": "..."}` error message. Backend
   /// error bodies aren't always JSON (e.g. a raw 500 "Internal Server
   /// Error"), so this falls back to null rather than throwing.
@@ -125,4 +169,20 @@ class TeamService {
     }
     return null;
   }
+}
+
+/// One player-out/in swap in a transfer submission. Prices are in tenths of
+/// £1m (`now_cost` / `selling_price`), matching FPL and the backend contract.
+class TransferItem {
+  final int elementIn;
+  final int elementOut;
+  final int purchasePrice;
+  final int sellingPrice;
+
+  const TransferItem({
+    required this.elementIn,
+    required this.elementOut,
+    required this.purchasePrice,
+    required this.sellingPrice,
+  });
 }

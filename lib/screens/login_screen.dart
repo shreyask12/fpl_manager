@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../config/api_config.dart';
 import '../providers/auth_provider.dart';
@@ -22,8 +23,9 @@ const _webViewUserAgent =
     'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 '
     '(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
 
-// TEMP: flip to false once the login flow is confirmed working, so the
-// WebView goes back to being hidden (1x1, opacity 0).
+// The WebView drives the FPL OAuth login invisibly in the background:
+// keep it full-size (so Chromium/WKWebView render without crashing) but
+// visually and interactively hidden.
 const _debugShowWebView = false;
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -38,7 +40,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _emailController = TextEditingController(
     text: 'd0772d60e220@westcast-systems.com',
   );
-  final _passwordController = TextEditingController(text: 'Shreyash@12');
+  final _passwordController = TextEditingController(text: '');
 
   WebViewController? _webViewController;
   Timer? _timeoutTimer;
@@ -112,10 +114,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               _handleRedirect(request.url);
               return NavigationDecision.prevent;
             }
+            _log('Navigation request: ${request.url}');
             return NavigationDecision.navigate;
           },
           onPageStarted: (url) {
             _log('WebView navigation started: $url');
+            // iOS WKWebView has no popup handler and drops window.open /
+            // target="_blank" to about:blank; install the redirect
+            // override on every page load so the OAuth callback survives.
+            _overrideWindowOpen();
             // onPageFinished can be delayed indefinitely by slow/hanging
             // third-party subresources (analytics, etc.) that don't affect
             // the login form itself. Start polling for the form right away
@@ -143,6 +150,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       )
       ..loadRequest(Uri.parse(authorizeUrl));
 
+    if (controller.platform is AndroidWebViewController) {
+      (controller.platform as AndroidWebViewController).setOnConsoleMessage((
+        message,
+      ) {
+        _log('Console[${message.level.name}]: ${message.message}');
+      });
+    }
+
     _timeoutTimer?.cancel();
     _timeoutTimer = Timer(const Duration(seconds: 20), () {
       if (!_isProcessingAuth) {
@@ -162,11 +177,26 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   void _startInjectRetries() {
     _injectRetryTimer?.cancel();
     var attempt = 0;
+    var observeAfterSubmitFor = 0;
     _injectRetryTimer = Timer.periodic(const Duration(milliseconds: 500), (
       timer,
     ) {
-      if (_hasInjectedCredentials || _isProcessingAuth) {
+      if (_isProcessingAuth) {
         timer.cancel();
+        return;
+      }
+      // After credentials are submitted we keep polling briefly so we can
+      // see what the SPA did: navigated (success / MFA step), or rendered an
+      // inline error ("invalid credentials") without navigating. PingOne's
+      // login is XHR-driven, so a rejected submit often stays on the same URL.
+      if (_hasInjectedCredentials) {
+        observeAfterSubmitFor++;
+        if (observeAfterSubmitFor > 6) {
+          _log('Post-submit observation window elapsed; stopping.');
+          timer.cancel();
+          return;
+        }
+        _observePostSubmit();
         return;
       }
       attempt++;
@@ -176,8 +206,96 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         return;
       }
       _dismissCookieBanner();
+      _overrideWindowOpen();
       _injectCredentials();
     });
+  }
+
+  /// After the login form is submitted, dump the page state so we can tell
+  /// apart a navigation (success / next step), an inline validation error,
+  /// or a silent no-op. Logs the URL, any error/alert text in the DOM, and
+  /// whether a form/button still exists.
+  Future<void> _observePostSubmit() async {
+    final controller = _webViewController;
+    if (controller == null) return;
+    final result = await controller.runJavaScriptReturningResult('''
+      (function() {
+        var err = document.querySelector(
+          '.error, .error-message, [role="alert"], .alert, p.error, form p, ' +
+          '[class*="error" i], [class*="invalid" i], [class*="message" i]'
+        );
+        var firstForm = document.querySelector('form');
+        var hasBtn = !!document.querySelector('#btnSignIn, button[type="submit"]');
+        return JSON.stringify({
+          url: location.href,
+          title: document.title,
+          error: err ? (err.textContent || '').trim().slice(0, 200) : null,
+          hasForm: !!firstForm,
+          hasSubmitBtn: hasBtn
+        });
+      })();
+    ''');
+    _log('POST-SUBMIT OBSERVE: ${result.toString().trim()}');
+  }
+
+  /// iOS WKWebView has no popup/new-window handler, so when the site opens
+  /// the OAuth redirect via `window.open(...)`, a `target="_blank"` link, or
+  /// a form/submit button with `target="_blank"`, WKWebView silently drops it
+  /// to `about:blank` and the authorization `code` never reaches the app —
+  /// login times out. Android's WebViewClient navigates the current frame
+  /// in-place instead, which is why this works there but not on iOS. Override
+  /// redirects to navigate the current frame too, so they flow back through
+  /// `onNavigationRequest`.
+  Future<void> _overrideWindowOpen() async {
+    final controller = _webViewController;
+    if (controller == null) return;
+    await controller.runJavaScriptReturningResult('''
+      (function() {
+        if (window.__fpRedirectPatched) return 'already';
+        window.__fpRedirectPatched = true;
+
+        window.open = function(url, name, features) {
+          if (url && url !== 'about:blank') {
+            try { window.location.href = url; } catch (_) {}
+          }
+          return null;
+        };
+
+        // Catch target="_blank" links that SPA apps may use for the redirect.
+        document.addEventListener('click', function(e) {
+          var a = e.target && e.target.closest ? e.target.closest('a[target="_blank"]') : null;
+          if (a && a.href && a.href !== 'about:blank') {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            window.location.href = a.href;
+          }
+        }, true);
+
+        // The PingOne login form (or its #btnSignIn submit button) carries
+        // target="_blank" / formtarget="_blank": the post-login redirect opens
+        // a new window, which iOS collapses to about:blank. Force the
+        // submission back into the current frame so the redirect is
+        // observable via onNavigationRequest. Do this on the submit event so
+        // it covers programmatic form.submit() as well as button clicks.
+        function forceCurrentFrame(form) {
+          if (form) {
+            form.target = '_self';
+            form.removeAttribute('target');
+          }
+        }
+        document.addEventListener('click', function(e) {
+          var btn = e.target && e.target.closest
+              ? e.target.closest('button[formtarget="_blank"], input[type="submit"][formtarget="_blank"]')
+              : null;
+          if (btn) btn.removeAttribute('formtarget');
+        }, true);
+        document.addEventListener('submit', function(e) {
+          forceCurrentFrame(e.target && e.target.tagName === 'FORM' ? e.target : null);
+        }, true);
+
+        return 'patched';
+      })();
+    ''');
   }
 
   /// The site shows a cookie-consent banner (OneTrust) on first load that can
@@ -315,6 +433,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           el.dispatchEvent(new Event('input', { bubbles: true }));
           el.dispatchEvent(new Event('change', { bubbles: true }));
           el.blur();
+          // If the value did not stick on WKWebView, retry via execCommand.
+          if ((el.value || '') !== value) {
+            el.focus();
+            try {
+              document.execCommand('selectAll', false, null);
+              document.execCommand('insertText', false, value);
+            } catch (_) {}
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            el.blur();
+          }
         }
         function submitFrom(el) {
           // #btnSignIn is the real sign-in submit button (confirmed from
@@ -341,6 +470,23 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         if (emailEl && passEl) {
           setValue(emailEl, "$email");
           setValue(passEl, "$password");
+          // Gate submission on both values actually landing: iOS WKWebView can
+          // fail to register the email value (emailValueLen was 0 while
+          // password landed), making PingOne reject with "Invalid username
+          // and/or password". Never submit an empty field.
+          var emailOk = (emailEl.value || '').length > 0;
+          var passOk = (passEl.value || '').length > 0;
+          if (window.Diag) {
+            window.Diag.postMessage(JSON.stringify({
+              phase: 'filled',
+              emailValueLen: (emailEl.value || '').length,
+              passValueLen: (passEl.value || '').length,
+              btnDisabled: !!(document.querySelector('#btnSignIn, button[type="submit"]') || {}).disabled
+            }));
+          }
+          if (!emailOk || !passOk) {
+            return 'retry_values_empty';
+          }
           return submitFrom(passEl) ? 'submitted_full' : 'not_found';
         }
         if (emailEl && !passEl) {
@@ -367,6 +513,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       case 'submitted_password_step':
         _log('Password-step form submitted.');
         _hasInjectedCredentials = true;
+        break;
+      case 'retry_values_empty':
+        _log('Values did not land (iOS WKWebView); will re-fill and retry.');
         break;
       case 'signup_form_detected':
         _log(

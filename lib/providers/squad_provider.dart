@@ -179,7 +179,7 @@ class SquadNotifier extends Notifier<SquadState> {
         sessionId: sessionId,
       );
 
-      await ref.read(authNotifierProvider.notifier).setEntryId(entryId);
+      ref.read(authNotifierProvider.notifier).setEntryId(entryId);
       state = state.copyWith(isLoading: false);
       return entryId;
     } catch (e) {

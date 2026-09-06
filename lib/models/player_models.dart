@@ -24,11 +24,15 @@ class GameweekEvent {
   final bool isNext;
   final bool finished;
 
+  /// Deadline for this gameweek, from bootstrap's `deadline_time` (ISO).
+  final DateTime? deadline;
+
   GameweekEvent({
     required this.id,
     required this.isCurrent,
     required this.isNext,
     required this.finished,
+    this.deadline,
   });
 
   factory GameweekEvent.fromJson(Map<String, dynamic> json) {
@@ -37,6 +41,9 @@ class GameweekEvent {
       isCurrent: json['is_current'] as bool,
       isNext: json['is_next'] as bool,
       finished: json['finished'] as bool,
+      deadline: json['deadline_time'] != null
+          ? DateTime.tryParse(json['deadline_time'] as String)
+          : null,
     );
   }
 }

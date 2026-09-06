@@ -24,6 +24,7 @@ class ApiConfig {
   static String get myTeamEndpoint => '$baseUrl/team/my-team';
   static String get autopickEndpoint => '$baseUrl/team/autopick';
   static String get createTeamEndpoint => '$baseUrl/team/create';
+  static String get transfersEndpoint => '$baseUrl/team/transfers';
 
   // Public FPL data endpoints (proxied, no auth required)
   static String fixturesEndpoint({int? event}) =>
